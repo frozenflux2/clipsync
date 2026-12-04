@@ -109,7 +109,7 @@ func runApp() error {
 		a.Lifecycle().SetOnStarted(func() { g.showSettingsWith(cfg, true) })
 	}
 
-	log.Printf("ClipSync started (%s/%s)", runtime.GOOS, runtime.GOARCH)
+	log.Printf("ClipSync %s started (%s/%s)", version, runtime.GOOS, runtime.GOARCH)
 	a.Run()
 	g.eng.Stop()
 	return nil
@@ -367,12 +367,18 @@ func (g *gui) buildSettings() {
 		g.loginCheck,
 		g.notifyCheck,
 		g.errLabel,
-		container.NewHBox(layout.NewSpacer(), cancel, save),
+		container.NewHBox(versionLabel(), layout.NewSpacer(), cancel, save),
 	)
 	w.SetContent(container.NewPadded(content))
 	w.Resize(fyne.NewSize(560, 0))
 	w.SetFixedSize(true)
 	g.refreshStatus()
+}
+
+func versionLabel() *widget.Label {
+	l := widget.NewLabel("ClipSync " + version)
+	l.Importance = widget.LowImportance
+	return l
 }
 
 func (g *gui) showSettings() { g.showSettingsWith(g.cfg, false) }
@@ -580,14 +586,21 @@ func (g *gui) confirmUninstall() {
 	w.RequestFocus()
 }
 
+// uninstall runs off the UI thread: on Linux it waits for the password
+// prompt and the package removal.
 func (g *gui) uninstall() {
 	log.Print("uninstalling")
-	if err := startUninstall(); err != nil {
-		log.Printf("uninstall: %v", err)
-		dialog.ShowError(err, g.win)
-		g.win.Show()
-		return
-	}
-	g.eng.Stop()
-	g.app.Quit()
+	go func() {
+		err := startUninstall()
+		fyne.Do(func() {
+			if err != nil {
+				log.Printf("uninstall: %v", err)
+				g.win.Show()
+				dialog.ShowError(err, g.win)
+				return
+			}
+			g.eng.Stop()
+			g.app.Quit()
+		})
+	}()
 }

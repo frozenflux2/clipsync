@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stop ClipSync before it is removed (not on upgrade: the running copy keeps
+# working until it is restarted).
+set -e
+case "$1" in
+remove|purge)
+	pkill -x clipsync 2>/dev/null || true
+	;;
+esac
+exit 0

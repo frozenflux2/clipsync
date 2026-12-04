@@ -1,0 +1,25 @@
+#!/bin/sh
+# Removing ClipSync removes everything it stored, for every user: settings,
+# secret, log, start-at-login entry, and what Fyne (its GUI toolkit) keeps.
+# Files are deleted as their owner, never as root, so a symlink in someone's
+# home cannot redirect the deletion elsewhere.
+set -e
+case "$1" in
+remove|purge)
+	getent passwd | while IFS=: read -r user _ uid _ _ home _; do
+		[ -n "$home" ] && [ "$home" != / ] && [ -d "$home" ] || continue
+		[ "$uid" -ge 1000 ] 2>/dev/null || [ "$uid" = 0 ] || continue
+		[ -e "$home/.config/clipsync" ] || [ -e "$home/.config/autostart/clipsync.desktop" ] ||
+			[ -e "$home/.config/fyne/dev.clipsync.ClipSync" ] || [ -e "$home/.cache/fyne/dev.clipsync.ClipSync" ] ||
+			continue
+		runuser -u "$user" -- sh -c '
+			rm -rf "$HOME/.config/clipsync" \
+				"$HOME/.config/fyne/dev.clipsync.ClipSync" \
+				"$HOME/.cache/fyne/dev.clipsync.ClipSync"
+			rm -f "$HOME/.config/autostart/clipsync.desktop"
+			rmdir "$HOME/.config/fyne" "$HOME/.cache/fyne" 2>/dev/null
+			true' 2>/dev/null || true
+	done
+	;;
+esac
+exit 0

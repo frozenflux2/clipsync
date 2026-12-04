@@ -1,18 +1,22 @@
 # ClipSync
 
-Syncs the clipboard between two computers: **text and images**, both ways, on macOS and Windows.
+Syncs the clipboard between two computers: **text and images**, both ways, on macOS, Windows and Ubuntu.
 
-Remote desktop apps like Jump Desktop and AnyDesk usually sync copied text but drop images. ClipSync runs in the menu bar (Mac) or system tray (Windows) on both machines and syncs the clipboard over its own encrypted connection. Take a screenshot to the clipboard on one machine and paste it on the other.
+Remote desktop apps like Jump Desktop, AnyDesk, xrdp and VNC usually sync copied text but drop images. ClipSync runs in the menu bar (Mac) or system tray (Windows, Ubuntu) on both machines and syncs the clipboard over its own encrypted connection. Take a screenshot to the clipboard on one machine and paste it on the other.
 
 ## Install
 
 | Machine | Installer |
 |---|---|
-| Mac (Apple silicon or Intel) | `dist/ClipSync-1.0.0.dmg` |
-| Windows 10/11 PC | `dist/ClipSync-Setup-1.0.0.exe` |
+| Mac (Apple silicon or Intel) | `ClipSync-1.1.0.dmg` |
+| Windows 10/11 PC | `ClipSync-Setup-1.1.0.exe` |
+| Ubuntu 22.04 or later, amd64 (desktop, or a VPS with a remote desktop) | `clipsync_1.1.0_amd64.deb` |
+
+Download them from the [latest release](https://github.com/frozenflux2/clipsync/releases/latest), or build them yourself (see [Build](#build)).
 
 - **Mac:** open the DMG and drag **ClipSync** onto **Applications**. ClipSync runs in the menu bar and doesn't appear in the Dock. The apps aren't notarized. If macOS says it can't verify ClipSync, click **Done**, then go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to ClipSync, and confirm. You only do this once. (Since macOS 15, right-click → Open no longer skips this check.)
 - **Windows:** run the setup and click through. It installs for your user only, in `%LocalAppData%\Programs\ClipSync`, with no admin prompt. You can choose whether to start ClipSync at login (on by default) and add a desktop shortcut. ClipSync runs in the system tray, under **^** if Windows hides the icon. The setup isn't code-signed, so if SmartScreen warns, choose **More info → Run anyway**.
+- **Ubuntu:** `sudo apt install ./clipsync_1.1.0_amd64.deb`, then open **ClipSync** from the app menu, or run `clipsync`, inside the desktop session. On a VPS, that means inside the xrdp or VNC session, not over SSH. The icon appears in the top bar or panel. Ubuntu's GNOME shows it through the AppIndicator extension, which is on by default, and Xfce, KDE and MATE show it in their tray.
 
 To update, run a newer installer, or on Mac drag the new app over the old one. Your settings are kept.
 
@@ -20,18 +24,21 @@ To update, run a newer installer, or on Mac drag the new app over the old one. Y
 
 Each uninstaller removes **everything** ClipSync put on the computer:
 
-| | Mac | Windows |
-|---|---|---|
-| How | Menu-bar icon → **Uninstall ClipSync…**, or **Uninstall ClipSync** from the DMG. The DMG one also cleans up if the app was already deleted. | **Settings → Apps → ClipSync → Uninstall**, **Start → ClipSync → Uninstall ClipSync**, or tray icon → **Uninstall ClipSync…** |
-| App | Moved to the Trash | Removed from the install folder |
-| Settings, secret, log | `~/Library/Application Support/clipsync` | `%AppData%\clipsync` |
-| Start at login | LaunchAgent | Registry Run entry |
-| Other leftovers | Fyne's preferences and cache, macOS preferences file, saved window state | Fyne's preferences and cache, shortcuts, Apps entry, notification registration and settings |
+| | Mac | Windows | Ubuntu |
+|---|---|---|---|
+| How | Menu-bar icon → **Uninstall ClipSync…**, or **Uninstall ClipSync** from the DMG. The DMG one also cleans up if the app was already deleted. | **Settings → Apps → ClipSync → Uninstall**, **Start → ClipSync → Uninstall ClipSync**, or tray icon → **Uninstall ClipSync…** | Tray icon → **Uninstall ClipSync…** (asks for your password), or `sudo apt remove clipsync` |
+| App | Moved to the Trash | Removed from the install folder | Package removed |
+| Settings, secret, log | `~/Library/Application Support/clipsync` | `%AppData%\clipsync` | `~/.config/clipsync` |
+| Start at login | LaunchAgent | Registry Run entry | `~/.config/autostart/clipsync.desktop` |
+| Other leftovers | Fyne's preferences and cache, macOS preferences file, saved window state | Fyne's preferences and cache, shortcuts, Apps entry, notification registration and settings | Fyne's preferences and cache |
 
-ClipSync is stopped first. Some things need admin rights to remove, so the uninstallers leave them:
+ClipSync is stopped first. On Ubuntu, removing the package cleans these files from the home folder of **every** user on the machine. Each user's files are deleted with that user's own permissions.
+
+Some things need admin rights to remove, so the uninstallers leave them:
 
 - **Mac:** the macOS firewall entry and the notification permission, both in System Settings. They only exist if macOS asked.
 - **Windows:** a firewall rule, which only exists if this PC ran ClipSync as the server.
+- **Ubuntu:** nothing. If you opened port 7878 with `ufw`, close it yourself with `sudo ufw delete allow 7878/tcp`.
 
 ## Set up
 
@@ -104,6 +111,8 @@ Settings are saved to `~/Library/Application Support/clipsync/config.json` on Ma
 - The client reconnects on its own after a dropped connection. If port 7878 is busy, the server keeps trying until it's free.
 - The server accepts several clients and relays clips between them.
 - The Windows app needs OpenGL, which any normal PC has. It may not start inside a VM that has no graphics driver. Use the command-line tool there.
+- **Ubuntu VPS:** open the firewall with `sudo ufw allow 7878/tcp` if you use `ufw`, plus your provider's firewall. ClipSync works with X11 sessions, which is what xrdp and VNC give you, and with Wayland desktops.
+- **Ubuntu desktop without a tray:** plain GNOME on other distributions has no tray. Install the AppIndicator extension, or open Settings by running `clipsync` again.
 
 ## Command-line tool
 
@@ -122,10 +131,12 @@ Add `-v` to log what was skipped and why. If the app has been set up, the CLI us
 
 ```sh
 brew install mingw-w64 makensis   # Windows cross-compiler and installer builder, once
-./build.sh
+./build.sh                        # needs Docker running, for the Linux build
 ```
 
-The script builds everything into `dist/` from a Mac. It needs Go 1.27+ and Xcode command line tools. The GUI uses [Fyne](https://fyne.io), which needs cgo, so the Windows app is cross-compiled with mingw-w64. The icons are drawn in `assets/*.svg`, and `build.sh` renders them with macOS's own SVG support (`tools/render-icons.swift`).
+The script builds everything into `dist/` from a Mac. It needs Go 1.27+, Xcode command line tools, and Docker. The version comes from the `VERSION` file.
+
+The Linux app and `.deb` are built in an Ubuntu 22.04 container (`installer/linux/Dockerfile`), so they run on Ubuntu 22.04 and later. The package's dependencies are computed from the binary. To test the real X11 clipboard path, `tools/linux-smoke.sh` runs a server and a client on two virtual displays and copies text and images between them. The GUI uses [Fyne](https://fyne.io), which needs cgo, so the Windows app is cross-compiled with mingw-w64. The icons are drawn in `assets/*.svg`, and `build.sh` renders them with macOS's own SVG support (`tools/render-icons.swift`).
 
 ## How it works
 
@@ -141,9 +152,9 @@ The connection uses TLS 1.3. The server's certificate is generated at startup an
 | `engine.go`, `config.go` | Runs sync for the saved settings and restarts it when they change |
 | `gui.go`, `trayicon.go`, `dock_*.go` | Tray/menu-bar menu and status dot, settings window, notifications, keeping out of the Mac Dock |
 | `testconn.go` | Settings → Test connection |
-| `autostart_*.go` | Start at login (LaunchAgent, registry Run key) |
+| `autostart_*.go` | Start at login (LaunchAgent, registry Run key, XDG autostart) |
 | `instance.go` | Single instance |
-| `uninstall_*.go`, `installer/` | Windows installer (NSIS), Mac uninstaller script and app |
+| `uninstall_*.go`, `installer/` | Windows installer (NSIS), Mac uninstaller script and app, Linux `.deb` with build image and removal scripts |
 | `board_system.go` | The OS clipboard |
 
 ## Development

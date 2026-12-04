@@ -1,6 +1,6 @@
 ; ClipSync setup for Windows (NSIS 3). Built by build.sh:
 ;
-;   makensis -DVERSION=1.0.0 -DEXE=…\ClipSync.exe -DICON=…\ClipSync.ico -DOUTFILE=…\Setup.exe windows.nsi
+;   makensis -DVERSION=1.1.0 -DEXE=…\ClipSync.exe -DICON=…\ClipSync.ico -DOUTFILE=…\Setup.exe windows.nsi
 ;
 ; Installs for the current user only, so it never asks for admin rights:
 ; into %LocalAppData%\Programs\ClipSync, like VS Code's user installer.

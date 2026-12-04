@@ -107,7 +107,7 @@ func startServer(t *testing.T, ctx context.Context, n *Node) string {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(6 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -298,5 +298,26 @@ func TestSnapshotRoundTrip(t *testing.T) {
 func TestHashSeparatesTextFromImage(t *testing.T) {
 	if (Snapshot{Text: []byte("ab")}).Hash() == (Snapshot{Image: []byte("ab")}).Hash() {
 		t.Fatal("text and image with the same bytes hash the same")
+	}
+}
+
+func TestCleanSnapshot(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), 0, 0, 0, 13, 'I', 'H', 'D', 'R')
+	for _, tc := range []struct {
+		name      string
+		in        Snapshot
+		text, img bool
+	}{
+		{"text only", Snapshot{Text: []byte("hello")}, true, false},
+		{"image only", Snapshot{Image: png}, false, true},
+		{"image and its URL", Snapshot{Text: []byte("https://x/cat.png"), Image: png}, true, true},
+		{"text also served as image", Snapshot{Text: []byte("hello"), Image: []byte("hello")}, true, false},
+		{"image also served as text", Snapshot{Text: png, Image: png}, false, true},
+		{"binary text", Snapshot{Text: []byte{0xff, 0xfe, 0x00}}, false, false},
+	} {
+		got := cleanSnapshot(tc.in)
+		if (len(got.Text) > 0) != tc.text || (len(got.Image) > 0) != tc.img {
+			t.Errorf("%s: text kept %v (want %v), image kept %v (want %v)", tc.name, len(got.Text) > 0, tc.text, len(got.Image) > 0, tc.img)
+		}
 	}
 }

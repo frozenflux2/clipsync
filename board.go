@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"unicode/utf8"
 )
 
 // Snapshot is what clipsync syncs: the plain text and/or the image that one
@@ -45,6 +47,22 @@ func (s Snapshot) String() string {
 		return fmt.Sprintf("text (%s)", humanSize(len(s.Text)))
 	}
 	return "nothing"
+}
+
+var pngMagic = []byte("\x89PNG\r\n\x1a\n")
+
+// cleanSnapshot drops parts that are not what they claim to be: an "image"
+// that is not a PNG, or "text" that is not UTF-8 (such as the image's bytes,
+// handed out by an app that answers every format request with the same
+// data). Nothing like that should reach the other computer's clipboard.
+func cleanSnapshot(s Snapshot) Snapshot {
+	if len(s.Image) > 0 && !bytes.HasPrefix(s.Image, pngMagic) {
+		s.Image = nil
+	}
+	if len(s.Text) > 0 && (!utf8.Valid(s.Text) || bytes.HasPrefix(s.Text, pngMagic)) {
+		s.Text = nil
+	}
+	return s
 }
 
 // Board is the local clipboard. The real one is in board_system.go; tests use

@@ -3,27 +3,29 @@
 #
 #   ClipSync-VERSION.dmg              Mac installer: drag to Applications, plus an uninstaller
 #   ClipSync-Setup-VERSION.exe        Windows installer, with uninstaller
+#   clipsync_VERSION_amd64.deb        Ubuntu/Debian package
 #   ClipSync.exe                      the Windows app without installer
 #   cli/                              the command-line tool, for debugging
 #
 # Needs macOS with Xcode command line tools, Go, the Windows cross-compiler
-# and NSIS: brew install mingw-w64 makensis
+# and NSIS (brew install mingw-w64 makensis), and Docker running for the
+# Linux build. The version comes from the VERSION file.
 set -eu
 cd "$(dirname "$0")"
 # Intermediate files go in build.noindex/: macOS does not index a folder named
 # *.noindex, so the app bundles built there don't show up in Launchpad,
 # Spotlight or "Open With" next to the installed copy.
 
-VERSION=${VERSION:-1.0.0}
+VERSION=${VERSION:-$(cat VERSION)}
 BUNDLE_ID=dev.clipsync.ClipSync
-LDFLAGS="-s -w"
+LDFLAGS="-s -w -X main.version=$VERSION"
 
-rm -rf build.noindex/mac dist/ClipSync.app dist/ClipSync-mac.zip dist/ClipSync-*.dmg dist/ClipSync.exe dist/ClipSync-Setup-*.exe \
+rm -rf build.noindex/mac dist/ClipSync.app dist/ClipSync-mac.zip dist/ClipSync-*.dmg dist/ClipSync.exe dist/ClipSync-Setup-*.exe dist/clipsync_*.deb \
 	dist/cli build.noindex/mac build.noindex/windows
 mkdir -p dist/cli build.noindex/mac build.noindex/windows
 
 echo "== icons"
-swift tools/render-icons.swift assets/icon.svg build.noindex/icons icon 16 32 64 128 256 512 1024 >/dev/null
+swift tools/render-icons.swift assets/icon.svg build.noindex/icons icon 16 32 48 64 128 256 512 1024 >/dev/null
 ICONSET=build.noindex/mac/ClipSync.iconset
 mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
@@ -83,7 +85,7 @@ echo "== Windows app"
 # that the Go linker picks up from the package directory.
 go run ./tools/mkico build.noindex/windows/ClipSync.ico \
 	build.noindex/icons/icon_16.png build.noindex/icons/icon_32.png build.noindex/icons/icon_64.png build.noindex/icons/icon_256.png
-cp assets/windows.manifest build.noindex/windows/ClipSync.manifest
+sed "s/@VERSION4@/$VERSION.0/" assets/windows.manifest >build.noindex/windows/ClipSync.manifest
 V4=$(echo "$VERSION" | tr . ,),0
 cat >build.noindex/windows/ClipSync.rc <<EOF
 1 ICON "ClipSync.ico"
@@ -126,6 +128,13 @@ for arch in arm64 amd64; do
 	CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -tags nogui -trimpath -ldflags "$LDFLAGS" -o "build.noindex/mac/clipsync-$arch" .
 done
 lipo -create -output dist/cli/clipsync-mac build.noindex/mac/clipsync-arm64 build.noindex/mac/clipsync-amd64
+
+echo "== Linux app and .deb (Docker: Ubuntu 22.04, amd64)"
+docker info >/dev/null 2>&1 || { echo "Docker is not running: start Docker Desktop and try again." >&2; exit 1; }
+docker build -q --platform linux/amd64 -t clipsync-linux-build installer/linux >/dev/null
+docker run --rm --platform linux/amd64 -e VERSION="$VERSION" -v "$PWD:/src" -w /src \
+	-v clipsync-gomod:/root/go/pkg/mod -v clipsync-gocache:/root/.cache/go-build \
+	clipsync-linux-build installer/linux/build-deb.sh
 
 # Forget the bundles built here, in case macOS registered them anyway.
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister

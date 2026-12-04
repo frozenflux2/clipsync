@@ -22,26 +22,36 @@ func newSystemBoard() (Board, error) {
 
 func (systemBoard) Read(ctx context.Context) (Snapshot, string, error) {
 	formats, _ := clipboard.Formats(ctx)
+	offered := map[clipboard.Format]bool{}
 	for _, f := range formats {
-		if f == clipboard.FmtFiles {
-			// Copying a file in Finder/Explorer also puts its name and icon on
-			// the clipboard; syncing those would only be confusing.
-			return Snapshot{}, "copied files (not supported yet)", nil
-		}
+		offered[f] = true
+	}
+	if offered[clipboard.FmtFiles] {
+		// Copying a file in Finder/Explorer also puts its name and icon on
+		// the clipboard; syncing those would only be confusing.
+		return Snapshot{}, "copied files (not supported yet)", nil
 	}
 	if secret, _ := clipboard.Sensitive(ctx); secret {
 		return Snapshot{}, "marked sensitive by the app that copied it (e.g. a password manager)", nil
 	}
+	// If the clipboard could list its formats, read only those: on X11 some
+	// apps (xclip, for one) answer a request for any format with whatever
+	// they hold, so asking for an image would return the copied text.
+	known := len(formats) > 0
 
 	var snap Snapshot
 	var err error
-	if snap.Text, err = readFormat(ctx, clipboard.FmtText); err != nil {
-		return Snapshot{}, "", err
+	if !known || offered[clipboard.FmtText] {
+		if snap.Text, err = readFormat(ctx, clipboard.FmtText); err != nil {
+			return Snapshot{}, "", err
+		}
 	}
-	if snap.Image, err = readFormat(ctx, clipboard.FmtImage); err != nil {
-		return Snapshot{}, "", err
+	if !known || offered[clipboard.FmtImage] {
+		if snap.Image, err = readFormat(ctx, clipboard.FmtImage); err != nil {
+			return Snapshot{}, "", err
+		}
 	}
-	return snap, "", nil
+	return cleanSnapshot(snap), "", nil
 }
 
 func readFormat(ctx context.Context, f clipboard.Format) ([]byte, error) {

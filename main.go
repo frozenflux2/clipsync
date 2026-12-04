@@ -22,6 +22,7 @@ const usage = `clipsync - sync clipboard text and images between computers
 
 Usage:
   clipsync                           start the ClipSync app (menu bar / system tray)
+  clipsync version                   print the version
   clipsync keygen [-force]           make a shared secret, save it, and print it
   clipsync set-secret [-force]       save a secret made on the other machine (reads stdin)
   clipsync serve   [-listen :7878]   wait for connections (run on the remote machine)
@@ -57,6 +58,8 @@ func main() {
 		err = cmdRun(args, true)
 	case "connect":
 		err = cmdRun(args, false)
+	case "version", "-version", "--version":
+		fmt.Println("ClipSync", version)
 	case "help", "-h", "-help", "--help":
 		fmt.Print(usage)
 	default:

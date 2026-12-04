@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ClipSync
+GenericName=Clipboard sync
+Comment=Sync copied text and images between computers
+Exec=clipsync
+Icon=clipsync
+Terminal=false
+Categories=Utility;Network;
+Keywords=clipboard;sync;copy;paste;remote;desktop;
+StartupNotify=false
