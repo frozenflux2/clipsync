@@ -1,0 +1,12 @@
+# Build output: recreate with ./build.sh
+/dist/
+/build.noindex/
+/build/
+rsrc_windows_amd64.syso
+
+# macOS
+.DS_Store
+
+# go build output
+/clipsync
+/clipsync.exe
