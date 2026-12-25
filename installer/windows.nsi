@@ -48,7 +48,7 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_FINISHPAGE_TEXT "ClipSync is installed. It runs in the system tray (click ^ next to the clock if you don't see it).$\r$\n$\r$\nTo remove it later: Settings > Apps, the Start menu (ClipSync > Uninstall ClipSync), or the tray menu."
 !insertmacro MUI_PAGE_FINISH
 
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "ClipSync will be stopped and removed, together with everything it stored on this PC: its settings, secret, log, start-at-login entry and shortcuts."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "ClipSync will be stopped and removed, together with everything it stored on this PC: its settings, secret, log, received files, start-at-login entry and shortcuts."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
@@ -137,8 +137,9 @@ Section "Uninstall"
 	DeleteRegKey HKCU "${AUMIDKEY}"
 	DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\${APPID}"
 
-	; Settings, secret and log; what Fyne (the GUI toolkit) keeps.
+	; Settings, secret, log and received files; what Fyne (the GUI toolkit) keeps.
 	RMDir /r "$APPDATA\clipsync"
+	RMDir /r "$LOCALAPPDATA\clipsync"
 	RMDir /r "$APPDATA\fyne\${APPID}"
 	RMDir "$APPDATA\fyne"
 	RMDir /r "$LOCALAPPDATA\fyne\${APPID}"

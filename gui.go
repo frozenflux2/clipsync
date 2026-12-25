@@ -13,8 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -34,7 +36,10 @@ var trayColorPNG []byte
 
 const appID = "dev.clipsync.ClipSync"
 
-var sizeChoices = []string{"10 MB", "25 MB", "50 MB", "100 MB", "200 MB"}
+var (
+	sizeChoices     = []string{"10 MB", "25 MB", "50 MB", "100 MB", "200 MB"}
+	fileSizeChoices = []int{100, 500, 1 << 10, 5 << 10, 10 << 10, 50 << 10} // in MB
+)
 
 const (
 	modeClientLabel = "Client: connects to the remote machine"
@@ -49,6 +54,11 @@ type gui struct {
 	status string
 	health Health
 	paused bool
+
+	fileSizes map[string]int // MB by label, for fileSizeSelect
+
+	popup    *progressPopup
+	transfer string // what the menu says about a file transfer, if there is one
 
 	desk      desktop.App
 	trayIcons map[string]fyne.Resource // "plain", "ok", "down"
@@ -66,7 +76,9 @@ type gui struct {
 	modeRadio                         *widget.RadioGroup
 	serverEntry, portEntry, secretBox *widget.Entry
 	sizeSelect                        *widget.Select
+	fileSizeSelect                    *widget.Select
 	loginCheck, notifyCheck           *widget.Check
+	filesCheck                        *widget.Check
 	testLabel                         *widget.Label
 	testBtn, saveBtn                  *widget.Button
 }
@@ -92,6 +104,10 @@ func runApp() error {
 	g.eng = newEngine(board, log.Printf, func(string, ...any) {})
 	g.eng.OnStatus = func(h Health, s string) { fyne.Do(func() { g.setStatus(h, s) }) }
 	g.eng.OnReceive = g.notifyReceived
+	g.eng.OnTransfer = func(ev TransferEvent) { fyne.Do(func() { g.showTransfer(ev, time.Now()) }) }
+	if g.eng.Store, err = newFileStore(); err != nil {
+		log.Printf("files can't be synced: %v", err)
+	}
 
 	g.buildTray(logPath)
 	g.buildSettings()
@@ -101,13 +117,19 @@ func runApp() error {
 		log.Printf("could not read settings: %v", err)
 	}
 	g.cfg = cfg
-	if found && cfg.Validate() == nil {
-		g.eng.Apply(cfg)
-	} else {
+	ready := found && cfg.Validate() == nil
+	if !ready {
 		g.setStatus(HealthDown, "Not set up yet")
-		// First run: start at login unless the user unticks it.
-		a.Lifecycle().SetOnStarted(func() { g.showSettingsWith(cfg, true) })
 	}
+	a.Lifecycle().SetOnStarted(func() {
+		g.popup.open(a)
+		if ready {
+			go g.eng.Apply(cfg)
+		} else {
+			// First run: start at login unless the user unticks it.
+			g.showSettingsWith(cfg, true)
+		}
+	})
 
 	log.Printf("ClipSync %s started (%s/%s)", version, runtime.GOOS, runtime.GOARCH)
 	a.Run()
@@ -141,6 +163,7 @@ func setupLogging() string {
 func newGUI(a fyne.App) *gui {
 	g := &gui{app: a, async: func(f func()) { go f() }}
 	g.tester = func(cfg Config) TestResult { return testConnection(context.Background(), cfg, g.eng) }
+	g.popup = newProgressPopup(func() { go g.eng.CancelTransfer() })
 	return g
 }
 
@@ -224,6 +247,9 @@ func (g *gui) refreshStatus() {
 	}
 	if g.statusItem != nil {
 		g.statusItem.Label = text
+		if g.transfer != "" {
+			g.statusItem.Label = g.transfer
+		}
 		g.menu.Refresh()
 	}
 	if g.statusLabel != nil {
@@ -256,8 +282,38 @@ func statusImportance(h Health, paused bool) widget.Importance {
 	return widget.DangerImportance
 }
 
+// showTransfer shows a file transfer in the popup and in the menu.
+func (g *gui) showTransfer(ev TransferEvent, now time.Time) {
+	menu := ""
+	if ev.State == TransferRunning {
+		verb := "Receiving"
+		if ev.Sending {
+			verb = "Sending"
+		}
+		// In steps of 10%: each change rebuilds the menu, which may be open.
+		menu = fmt.Sprintf("%s %s: %d%%", verb, ev.What, int(10*transferFraction(ev))*10)
+	}
+	if menu != g.transfer {
+		g.transfer = menu
+		g.refreshStatus()
+	}
+	if !g.popup.update(ev, now) && ev.State == TransferFailed {
+		title, detail := transferText(ev, 0)
+		g.app.SendNotification(fyne.NewNotification(title, detail))
+	}
+}
+
 func (g *gui) notifyReceived(s Snapshot, from string, cfg Config) {
 	if !cfg.Notify {
+		return
+	}
+	if len(s.Files) > 0 {
+		names := make([]string, len(s.Files))
+		for i, f := range s.Files {
+			names[i] = filepath.Base(f)
+		}
+		g.app.SendNotification(fyne.NewNotification("Files received",
+			fmt.Sprintf("%s from %s, ready to paste.", describeFiles(names), from)))
 		return
 	}
 	what := "Text"
@@ -334,13 +390,23 @@ func (g *gui) buildSettings() {
 	g.sizeSelect = widget.NewSelect(sizeChoices, nil)
 	g.loginCheck = widget.NewCheck("Start ClipSync when I log in", nil)
 	g.notifyCheck = widget.NewCheck("Show a notification when a clip arrives", nil)
+	g.fileSizeSelect = widget.NewSelect(nil, nil)
+	g.filesCheck = widget.NewCheck("Sync copied files and folders", func(on bool) {
+		if on {
+			g.fileSizeSelect.Enable()
+		} else {
+			g.fileSizeSelect.Disable()
+		}
+	})
 
 	form = widget.NewForm(
 		widget.NewFormItem("This computer", g.modeRadio),
 		serverItem,
 		portItem,
 		&widget.FormItem{Text: "Secret", Widget: secretRow, HintText: "Must be the same on both computers."},
-		&widget.FormItem{Text: "Largest clip", Widget: g.sizeSelect, HintText: "Bigger clips are not synced."},
+		&widget.FormItem{Text: "Largest clip", Widget: g.sizeSelect, HintText: "Bigger text and images are not synced."},
+		&widget.FormItem{Text: "Files", Widget: g.filesCheck},
+		&widget.FormItem{Text: "Largest file copy", Widget: g.fileSizeSelect, HintText: "Bigger copies are not sent. Set it on both computers."},
 	)
 
 	g.testLabel = widget.NewLabel("")
@@ -395,6 +461,9 @@ func (g *gui) showSettingsWith(cfg Config, firstRun bool) {
 	g.secretBox.SetText(cfg.Secret)
 	g.sizeSelect.SetSelected(sizeLabel(cfg.MaxMB))
 	g.notifyCheck.SetChecked(cfg.Notify)
+	g.setFileSizes(cfg.MaxFileMB)
+	g.filesCheck.SetChecked(cfg.SyncFiles)
+	g.filesCheck.OnChanged(cfg.SyncFiles) // also when that changed nothing
 	login := autostartEnabled()
 	if firstRun && !(runtime.GOOS == "windows" && uninstallAvailable()) {
 		login = true // on by default, unless the Windows installer already asked
@@ -415,6 +484,30 @@ func sizeLabel(mb int) string {
 		}
 	}
 	return "50 MB"
+}
+
+// setFileSizes fills the list of file size limits and selects mb, which is
+// added if someone put another number in the settings file.
+func (g *gui) setFileSizes(mb int) {
+	g.fileSizes = map[string]int{}
+	var labels []string
+	sizes := fileSizeChoices
+	if !slices.Contains(sizes, mb) {
+		sizes = append(slices.Clone(sizes), mb)
+		slices.Sort(sizes)
+	}
+	for _, s := range sizes {
+		label := fmt.Sprintf("%d MB", s)
+		if s%1024 == 0 {
+			label = fmt.Sprintf("%d GB", s/1024)
+		}
+		g.fileSizes[label] = s
+		labels = append(labels, label)
+		if s == mb {
+			g.fileSizeSelect.Selected = label
+		}
+	}
+	g.fileSizeSelect.SetOptions(labels)
 }
 
 // readForm returns the settings as typed, cleaned up and checked.
@@ -438,6 +531,9 @@ func (g *gui) readForm() (Config, error) {
 		Secret: g.secretBox.Text,
 		MaxMB:  mb,
 		Notify: g.notifyCheck.Checked,
+
+		SyncFiles: g.filesCheck.Checked,
+		MaxFileMB: g.fileSizes[g.fileSizeSelect.Selected],
 	}.Normalize()
 	return cfg, cfg.Validate()
 }

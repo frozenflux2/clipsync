@@ -26,10 +26,13 @@ type Config struct {
 	Secret string `json:"secret"`
 	MaxMB  int    `json:"max_mb"`
 	Notify bool   `json:"notify"` // show a notification when a clip arrives
+
+	SyncFiles bool `json:"sync_files"` // also sync copied files and folders
+	MaxFileMB int  `json:"max_file_mb"`
 }
 
 func defaultConfig() Config {
-	return Config{Mode: ModeClient, Port: 7878, MaxMB: 50}
+	return Config{Mode: ModeClient, Port: 7878, MaxMB: 50, SyncFiles: true, MaxFileMB: 1024}
 }
 
 func configDir() (string, error) {
@@ -111,6 +114,9 @@ func (c Config) Normalize() Config {
 	if c.MaxMB == 0 {
 		c.MaxMB = 50
 	}
+	if c.MaxFileMB == 0 {
+		c.MaxFileMB = 1024
+	}
 	return c
 }
 
@@ -139,6 +145,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxMB < 1 || c.MaxMB > 1024 {
 		return errors.New("The size limit must be from 1 to 1024 MB.")
+	}
+	if c.MaxFileMB < 0 || c.MaxFileMB > 1<<20 {
+		return errors.New("The size limit for files must be from 1 MB to 1 TB.")
 	}
 	return nil
 }

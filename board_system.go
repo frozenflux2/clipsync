@@ -28,8 +28,12 @@ func (systemBoard) Read(ctx context.Context) (Snapshot, string, error) {
 	}
 	if offered[clipboard.FmtFiles] {
 		// Copying a file in Finder/Explorer also puts its name and icon on
-		// the clipboard; syncing those would only be confusing.
-		return Snapshot{}, "copied files (not supported yet)", nil
+		// the clipboard, so the files are all that counts.
+		paths, err := clipboard.ReadFiles(ctx)
+		if errors.Is(err, clipboard.ErrNoData) {
+			err = nil
+		}
+		return Snapshot{Files: paths}, "", err
 	}
 	if secret, _ := clipboard.Sensitive(ctx); secret {
 		return Snapshot{}, "marked sensitive by the app that copied it (e.g. a password manager)", nil
@@ -63,6 +67,9 @@ func readFormat(ctx context.Context, f clipboard.Format) ([]byte, error) {
 }
 
 func (systemBoard) Write(ctx context.Context, snap Snapshot) error {
+	if len(snap.Files) > 0 {
+		return writeFiles(ctx, snap.Files)
+	}
 	// Image first: when one copy carries both (an image copied in a browser
 	// also carries its URL), apps that take images should get the image.
 	var items []clipboard.Option
@@ -80,11 +87,19 @@ func (systemBoard) Write(ctx context.Context, snap Snapshot) error {
 }
 
 func (systemBoard) Changes(ctx context.Context) <-chan struct{} {
-	in := clipboard.Watch(ctx, clipboard.FmtText, clipboard.FmtImage)
+	in := clipboard.Watch(ctx, clipboard.FmtText, clipboard.FmtImage, clipboard.FmtFiles)
+	recopied := watchRecopied(ctx) // nil where Watch is enough
 	out := make(chan struct{}, 1)
 	go func() {
 		defer close(out)
-		for range in {
+		for {
+			select {
+			case _, ok := <-in:
+				if !ok {
+					return
+				}
+			case <-recopied:
+			}
 			select {
 			case out <- struct{}{}:
 			default: // a signal is already pending; one is enough

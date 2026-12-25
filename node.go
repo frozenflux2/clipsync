@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -45,19 +46,45 @@ type Node struct {
 	pmu   sync.Mutex
 	peers map[*peer]struct{}
 
+	// files is set before the node starts. The rest is the file transfer in
+	// progress, if any; see transfer.go. xmu may be taken while holding mu, not
+	// the other way round.
+	files     FileOptions
+	xmu       sync.Mutex
+	cur       *transfer
+	scanStop  context.CancelFunc // stops listing files that were just copied
+	echoNames []string
+	echoUntil time.Time
+
 	// paused stops syncing in both directions without dropping connections.
 	paused atomic.Bool
 	// Optional hooks for the app. They are called from network goroutines
 	// and must not block.
-	onStatus  func(Health, string)             // whether clips can sync, and a one-line description
-	onPeers   func(count int)                  // the number of connected peers changed
-	onReceive func(snap Snapshot, from string) // a clip from a peer is now on the clipboard
+	onStatus   func(Health, string)             // whether clips can sync, and a one-line description
+	onPeers    func(count int)                  // the number of connected peers changed
+	onReceive  func(snap Snapshot, from string) // a clip from a peer is now on the clipboard
+	onTransfer func(TransferEvent)              // a file transfer started, moved on or ended
 }
 
 type peer struct {
 	name string
 	conn net.Conn
 	out  chan Snapshot // holds at most the latest clip: older ones are moot
+	gone chan struct{} // closed when the connection ends
+
+	// For files, see transfer.go.
+	hello    atomic.Pointer[helloMsg] // nil until it says hello; ClipSync 1.1 never does
+	since    time.Time
+	outdated atomic.Bool   // the user has been told that it is too old
+	ctl      chan outFrame // small frames that go ahead of file data
+	files    chan outFrame
+	rmu      sync.Mutex
+	results  map[uint64]chan error // by transfer, for the ones we are sending
+	// nodeCtx outlives the connection: files that have fully arrived are still
+	// put on the clipboard if it ends right then.
+	nodeCtx context.Context
+	in      *incoming // being received; only the read loop uses it
+	lastIn  *transfer // likewise, and still set after the last data
 }
 
 func newNode(b Board, maxSize int, logf, debugf func(string, ...any)) *Node {
@@ -107,16 +134,28 @@ func (n *Node) localChanged(ctx context.Context) {
 		n.mu.Unlock()
 		return
 	}
+	if len(snap.Files) > 0 {
+		n.mu.Unlock()
+		n.filesCopied(ctx, snap.Files)
+		return
+	}
 	h := snap.Hash()
 	if n.isKnown(h) {
 		n.mu.Unlock()
 		return // our own write, or a copy we already sent
 	}
+	if n.nameEcho(snap) {
+		n.mu.Unlock()
+		n.debugf("not syncing: just the names of the copied files")
+		return
+	}
+	n.supersede(errSuperseded)
+	n.releaseFiles()
 	n.known = [2][32]byte{h, h}
 	n.mu.Unlock()
 
 	if snap.Size() > n.maxSize {
-		n.logf("not syncing %v: over the %s limit (-max-mb)", snap, humanSize(n.maxSize))
+		n.logf("not syncing %v: over the %s limit (-max-mb)", snap, humanSize(int64(n.maxSize)))
 		return
 	}
 	if n.broadcast(snap, nil) == 0 {
@@ -142,6 +181,12 @@ func (n *Node) received(ctx context.Context, snap Snapshot, from *peer) {
 		n.mu.Unlock()
 		return // already here, e.g. the remote desktop app synced the same text
 	}
+	if n.nameEcho(snap) {
+		n.mu.Unlock()
+		n.debugf("ignored the names of the copied files from %s", from.name)
+		return
+	}
+	n.supersede(errSuperseded)
 	if err := n.board.Write(ctx, snap); err != nil {
 		n.mu.Unlock()
 		n.logf("could not write to the clipboard: %v", err)
@@ -152,6 +197,7 @@ func (n *Node) received(ctx context.Context, snap Snapshot, from *peer) {
 		readBack = back.Hash()
 	}
 	n.known = [2][32]byte{h, readBack}
+	n.releaseFiles()
 	n.mu.Unlock()
 
 	n.logf("received %v from %s", snap, from.name)
@@ -159,6 +205,13 @@ func (n *Node) received(ctx context.Context, snap Snapshot, from *peer) {
 		n.onReceive(snap, from.name)
 	}
 	n.broadcast(snap, from)
+}
+
+// releaseFiles notes that received files are no longer on the clipboard.
+func (n *Node) releaseFiles() {
+	if n.files.Store != nil {
+		n.files.Store.hold("")
+	}
 }
 
 // broadcast queues snap for every peer except skip, and says how many.
@@ -211,7 +264,8 @@ func (n *Node) peerCount() int {
 // servePeer exchanges clips with one authenticated peer until the connection
 // breaks or ctx is done.
 func (n *Node) servePeer(ctx context.Context, conn net.Conn, name string) error {
-	p := &peer{name: name, conn: conn, out: make(chan Snapshot, 1)}
+	p := &peer{name: name, conn: conn, out: make(chan Snapshot, 1), gone: make(chan struct{}), since: time.Now(), nodeCtx: ctx,
+		ctl: make(chan outFrame, 64), files: make(chan outFrame), results: map[uint64]chan error{}}
 	n.pmu.Lock()
 	n.peers[p] = struct{}{}
 	count := len(n.peers)
@@ -232,8 +286,12 @@ func (n *Node) servePeer(ctx context.Context, conn net.Conn, name string) error 
 	go func() { errc <- n.readLoop(ctx, p) }()
 	err := <-errc
 	cancel()
+	close(p.gone)
 	conn.Close()
 	<-errc
+	if p.in != nil { // cut off in the middle of receiving files
+		p.in.t.cancel(errPeerLost)
+	}
 	if ctx.Err() != nil && errors.Is(err, net.ErrClosed) {
 		return nil
 	}
@@ -251,24 +309,43 @@ func (n *Node) writeLoop(ctx context.Context, p *peer) error {
 		}
 		return w.Flush()
 	}
+	hello, err := json.Marshal(helloMsg{Version: version, Files: n.files.on()})
+	if err != nil {
+		return err
+	}
+	if err := send(frameHello, hello, handshakeTimeout); err != nil {
+		return err
+	}
 	for {
+		// Text, images and control frames go ahead of file data.
+		var clip Snapshot
+		f := outFrame{typ: frameClip}
 		select {
-		case <-ctx.Done():
-			return nil
-		case snap := <-p.out:
-			if err := send(frameClip, encodeSnapshot(snap), transferTimeout); err != nil {
-				return err
+		case clip = <-p.out:
+		case f = <-p.ctl:
+		default:
+			select {
+			case <-ctx.Done():
+				return nil
+			case clip = <-p.out:
+			case f = <-p.ctl:
+			case f = <-p.files:
+			case <-ping.C:
+				f.typ = framePing
 			}
-		case <-ping.C:
-			if err := send(framePing, nil, handshakeTimeout); err != nil {
-				return err
-			}
+		}
+		if f.typ == frameClip {
+			f.payload = encodeSnapshot(clip)
+		}
+		if err := send(f.typ, f.payload, transferTimeout); err != nil {
+			return err
 		}
 	}
 }
 
 func (n *Node) readLoop(ctx context.Context, p *peer) error {
 	r := bufio.NewReaderSize(p.conn, 64<<10)
+	var chunk []byte // reused for file data, which is used up at once
 	for {
 		p.conn.SetReadDeadline(time.Now().Add(idleTimeout))
 		typ, size, err := readFrameHeader(r, n.maxSize+8)
@@ -276,7 +353,15 @@ func (n *Node) readLoop(ctx context.Context, p *peer) error {
 			return err
 		}
 		p.conn.SetReadDeadline(time.Now().Add(transferTimeout))
-		payload := make([]byte, size)
+		var payload []byte
+		if typ == frameFileData {
+			if cap(chunk) < size {
+				chunk = make([]byte, size)
+			}
+			payload = chunk[:size]
+		} else {
+			payload = make([]byte, size)
+		}
 		if _, err := io.ReadFull(r, payload); err != nil {
 			return err
 		}
@@ -288,6 +373,10 @@ func (n *Node) readLoop(ctx context.Context, p *peer) error {
 			}
 			n.received(ctx, snap, p)
 		case framePing:
+		case frameHello, frameFileBegin, frameFileData, frameFileEnd, frameFileAbort, frameFileResult:
+			if err := n.handleFileFrame(p, typ, payload); err != nil {
+				return err
+			}
 		default:
 			// Unknown frame from a newer version: ignore it.
 		}

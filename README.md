@@ -1,22 +1,22 @@
 # ClipSync
 
-Syncs the clipboard between two computers: **text and images**, both ways, on macOS, Windows and Ubuntu.
+Syncs the clipboard between two computers: **text, images, files and folders**, both ways, on macOS, Windows and Ubuntu.
 
-Remote desktop apps like Jump Desktop, AnyDesk, xrdp and VNC usually sync copied text but drop images. ClipSync runs in the menu bar (Mac) or system tray (Windows, Ubuntu) on both machines and syncs the clipboard over its own encrypted connection. Take a screenshot to the clipboard on one machine and paste it on the other.
+Remote desktop apps like Jump Desktop, AnyDesk, xrdp and VNC usually sync copied text but drop images. ClipSync runs in the menu bar (Mac) or system tray (Windows, Ubuntu) on both machines and syncs the clipboard over its own encrypted connection. Take a screenshot or copy a folder on one machine and paste it on the other.
 
 ## Install
 
 | Machine | Installer |
 |---|---|
-| Mac (Apple silicon or Intel) | `ClipSync-1.1.0.dmg` |
-| Windows 10/11 PC | `ClipSync-Setup-1.1.0.exe` |
-| Ubuntu 22.04 or later, amd64 (desktop, or a VPS with a remote desktop) | `clipsync_1.1.0_amd64.deb` |
+| Mac (Apple silicon or Intel) | `ClipSync-1.2.0.dmg` |
+| Windows 10/11 PC | `ClipSync-Setup-1.2.0.exe` |
+| Ubuntu 22.04 or later, amd64 (desktop, or a VPS with a remote desktop) | `clipsync_1.2.0_amd64.deb` |
 
 Download them from the [latest release](https://github.com/frozenflux2/clipsync/releases/latest), or build them yourself (see [Build](#build)).
 
 - **Mac:** open the DMG and drag **ClipSync** onto **Applications**. ClipSync runs in the menu bar and doesn't appear in the Dock. The apps aren't notarized. If macOS says it can't verify ClipSync, click **Done**, then go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to ClipSync, and confirm. You only do this once. (Since macOS 15, right-click → Open no longer skips this check.)
 - **Windows:** run the setup and click through. It installs for your user only, in `%LocalAppData%\Programs\ClipSync`, with no admin prompt. You can choose whether to start ClipSync at login (on by default) and add a desktop shortcut. ClipSync runs in the system tray, under **^** if Windows hides the icon. The setup isn't code-signed, so if SmartScreen warns, choose **More info → Run anyway**.
-- **Ubuntu:** `sudo apt install ./clipsync_1.1.0_amd64.deb`, then open **ClipSync** from the app menu, or run `clipsync`, inside the desktop session. On a VPS, that means inside the xrdp or VNC session, not over SSH. The icon appears in the top bar or panel. Ubuntu's GNOME shows it through the AppIndicator extension, which is on by default, and Xfce, KDE and MATE show it in their tray.
+- **Ubuntu:** `sudo apt install ./clipsync_1.2.0_amd64.deb`, then open **ClipSync** from the app menu, or run `clipsync`, inside the desktop session. On a VPS, that means inside the xrdp or VNC session, not over SSH. The icon appears in the top bar or panel. Ubuntu's GNOME shows it through the AppIndicator extension, which is on by default, and Xfce, KDE and MATE show it in their tray.
 
 To update, run a newer installer, or on Mac drag the new app over the old one. Your settings are kept.
 
@@ -29,6 +29,7 @@ Each uninstaller removes **everything** ClipSync put on the computer:
 | How | Menu-bar icon → **Uninstall ClipSync…**, or **Uninstall ClipSync** from the DMG. The DMG one also cleans up if the app was already deleted. | **Settings → Apps → ClipSync → Uninstall**, **Start → ClipSync → Uninstall ClipSync**, or tray icon → **Uninstall ClipSync…** | Tray icon → **Uninstall ClipSync…** (asks for your password), or `sudo apt remove clipsync` |
 | App | Moved to the Trash | Removed from the install folder | Package removed |
 | Settings, secret, log | `~/Library/Application Support/clipsync` | `%AppData%\clipsync` | `~/.config/clipsync` |
+| Received files | `~/Library/Caches/clipsync` | `%LocalAppData%\clipsync` | `~/.cache/clipsync` |
 | Start at login | LaunchAgent | Registry Run entry | `~/.config/autostart/clipsync.desktop` |
 | Other leftovers | Fyne's preferences and cache, macOS preferences file, saved window state | Fyne's preferences and cache, shortcuts, Apps entry, notification registration and settings | Fyne's preferences and cache |
 
@@ -58,6 +59,20 @@ Settings open on first launch. Later, open them from the tray or menu-bar icon �
 
 Then copy something on either machine and paste it on the other. To take a screenshot to the clipboard on a Mac, press **⌃⇧⌘4**. Plain ⇧⌘4 saves a file instead. On Windows, press **Win+Shift+S**.
 
+## Files and folders
+
+Copy files or folders in Finder, Explorer or your Linux file manager, then paste them on the other computer. Both computers need ClipSync 1.2.0 or later.
+
+- **Progress:** a transfer that takes more than a moment shows a small window at the bottom right of the screen, on both computers, with the speed, the time left and a **Cancel** button. It never takes the keyboard focus. Wait for **Ready to paste** before you paste.
+- **The last copy wins:** copying something else, on either computer, stops a transfer that is still running.
+- **Every file copy is sent,** because ClipSync can't know where you'll paste. If you don't want that, turn off **Sync copied files and folders** in Settings.
+- **Size limit:** 1 GB per copy unless you change **Largest file copy**, on both computers.
+- **Where received files are kept:** in a hidden folder, until you paste them. They are deleted after a day, or sooner if they take up more than 5 GB. The last copy stays while it is on the clipboard.
+- **Not sent:** links (symbolic links, junctions) and special files. A Mac app copied as a file can lose parts that way, so zip it first.
+- **Cut** is treated as copy: the originals stay where they are.
+- **Names:** characters Windows doesn't allow, such as `:` or `?`, become `_` there.
+- **Mac permission:** the first time you copy something from your Desktop, Documents or Downloads folder, macOS asks whether ClipSync may read it. Click **Allow**. To change it later, go to **System Settings → Privacy & Security → Files & Folders**.
+
 ## The icon
 
 The tray / menu-bar icon shows whether clips can sync right now:
@@ -74,7 +89,7 @@ On the Mac, ClipSync appears only in the menu bar, not in the Dock or the app sw
 
 | Item | What it does |
 |---|---|
-| *status line* | Shows *Connected to …*, *Listening · 1 client connected*, *Wrong secret*, and so on |
+| *status line* | During a file transfer, *Sending Photos: 40%*. Otherwise shows *Connected to …*, *Listening · 1 client connected*, *Wrong secret*, and so on |
 | Pause syncing | Stops syncing in both directions until you untick it |
 | Settings… | Opens the settings window |
 | Start at login | On Mac, a LaunchAgent (shown in System Settings → General → Login Items). On Windows, the current user's Run key (shown in Task Manager → Startup apps). Neither needs admin rights. |
@@ -89,7 +104,9 @@ On the Mac, ClipSync appears only in the menu bar, not in the Dock or the app sw
 | Server address | — | Client only: the server's IP or host name. `1.2.3.4:9000` also sets the port. |
 | Port | 7878 | Server: the port to listen on. Client: the server's port. |
 | Secret | — | Must be the same on both computers. Treat it like a password: anyone who has it can read and change your clipboard while ClipSync runs. |
-| Largest clip | 50 MB | Bigger clips are skipped |
+| Largest clip | 50 MB | Bigger text and images are skipped |
+| Sync copied files and folders | **on** | |
+| Largest file copy | 1 GB | Bigger copies are not sent, and not accepted. Set it on both computers. |
 | Start ClipSync when I log in | on | |
 | Show a notification when a clip arrives | **off** | For example *"Image received: 2.3 MB from 203.0.113.5, ready to paste."* |
 
@@ -105,7 +122,8 @@ Settings are saved to `~/Library/Application Support/clipsync/config.json` on Ma
 
 - **Leave your remote desktop app's clipboard sync on or turn it off.** Both work. ClipSync recognizes content that is already on the clipboard and doesn't write it again.
 - **Passwords aren't synced** if the app that copied them marks them sensitive, as 1Password, Bitwarden and macOS Passwords do.
-- **Copied files aren't synced yet.** ClipSync ignores them, including the icon Finder puts on the clipboard.
+- **With a remote desktop app that also syncs text:** Finder puts the names of copied files on the clipboard as text, and such an app may send them across. ClipSync recognizes that and doesn't let it replace the files.
+- **On a Wayland desktop** apps can't choose where their windows go, so file progress is shown in the tray menu only.
 - ClipSync must run in the logged-in desktop session, not over SSH or as a Windows service.
 - Only one copy runs at a time. Opening it again just brings up Settings.
 - The client reconnects on its own after a dropped connection. If port 7878 is busy, the server keeps trying until it's free.
@@ -125,7 +143,7 @@ clipsync serve [-listen :7878]          # server
 clipsync connect -server HOST[:7878]    # client
 ```
 
-Add `-v` to log what was skipped and why. If the app has been set up, the CLI uses the app's secret.
+Add `-v` to log what was skipped and why, `-files=false` to leave files out, and `-max-file-mb N` to change their size limit. If the app has been set up, the CLI uses the app's secret.
 
 ## Build
 
@@ -136,7 +154,7 @@ brew install mingw-w64 makensis   # Windows cross-compiler and installer builder
 
 The script builds everything into `dist/` from a Mac. It needs Go 1.27+, Xcode command line tools, and Docker. The version comes from the `VERSION` file.
 
-The Linux app and `.deb` are built in an Ubuntu 22.04 container (`installer/linux/Dockerfile`), so they run on Ubuntu 22.04 and later. The package's dependencies are computed from the binary. To test the real X11 clipboard path, `tools/linux-smoke.sh` runs a server and a client on two virtual displays and copies text and images between them. The GUI uses [Fyne](https://fyne.io), which needs cgo, so the Windows app is cross-compiled with mingw-w64. The icons are drawn in `assets/*.svg`, and `build.sh` renders them with macOS's own SVG support (`tools/render-icons.swift`).
+The Linux app and `.deb` are built in an Ubuntu 22.04 container (`installer/linux/Dockerfile`), so they run on Ubuntu 22.04 and later. The package's dependencies are computed from the binary. To test the real X11 clipboard path, `tools/linux-smoke.sh` runs a server and a client on two virtual displays and copies text, images, files and folders between them. The GUI uses [Fyne](https://fyne.io), which needs cgo, so the Windows app is cross-compiled with mingw-w64. The icons are drawn in `assets/*.svg`, and `build.sh` renders them with macOS's own SVG support (`tools/render-icons.swift`).
 
 ## How it works
 
@@ -144,11 +162,15 @@ Each side watches its clipboard. On a change, it reads the plain text and the im
 
 To prevent echoes, each side remembers a hash of what it last sent or received. It also remembers the hash of the same content as read back after writing it, because Windows re-encodes images. Content that matches either hash isn't sent again.
 
+A file copy puts only the files' locations on the clipboard, so ClipSync sends the files themselves, as a tar stream cut into small pieces. Text and images copied meanwhile go in between. The receiver unpacks them into its hidden folder, checks that everything arrived, and only then puts them on the clipboard. File names from the other computer aren't trusted: paths that try to leave the folder are refused, and Go's `os.Root` enforces it.
+
 The connection uses TLS 1.3. The server's certificate is generated at startup and isn't checked. Instead, each side proves it knows the secret with an HMAC over keying material exported from that TLS session. The value is unique to each session, so a man in the middle can't pass a proof from one session to another. The client proves itself first, so someone who connects without the secret learns nothing.
 
 | File | |
 |---|---|
 | `node.go`, `conn.go` | Sync, the wire protocol, and authentication |
+| `files.go`, `transfer.go` | Copied files: listing, packing and unpacking them, the hidden folder, and sending them |
+| `progress.go`, `popup_*.go` | The progress window at the bottom right |
 | `engine.go`, `config.go` | Runs sync for the saved settings and restarts it when they change |
 | `gui.go`, `trayicon.go`, `dock_*.go` | Tray/menu-bar menu and status dot, settings window, notifications, keeping out of the Mac Dock |
 | `testconn.go` | Settings → Test connection |
@@ -164,4 +186,4 @@ go test -race ./...              # everything, including the settings window
 go test -race -tags nogui ./...  # without the GUI (no cgo)
 ```
 
-The tests run real client and server nodes over loopback TLS against an in-memory clipboard. They cover sync in both directions, no echo, pausing, restarting with new settings, a wrong secret, and a busy port. The settings window is tested off-screen with Fyne's test driver. To see what it renders, set `CLIPSYNC_SHOTS=/some/dir`.
+The tests run real client and server nodes over loopback TLS against an in-memory clipboard. They cover sync in both directions, no echo, pausing, restarting with new settings, a wrong secret, and a busy port. For files they add unsafe names, size limits, cancelling, a connection lost halfway, and passing files on to other clients. The settings window is tested off-screen with Fyne's test driver. To see what it renders, set `CLIPSYNC_SHOTS=/some/dir`.

@@ -58,6 +58,11 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSDesktopFolderUsageDescription</key><string>ClipSync reads the files you copy, to send them to your other computer.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>ClipSync reads the files you copy, to send them to your other computer.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>ClipSync reads the files you copy, to send them to your other computer.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>ClipSync reads the files you copy, to send them to your other computer.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>ClipSync reads the files you copy, to send them to your other computer.</string>
 </dict>
 </plist>
 EOF

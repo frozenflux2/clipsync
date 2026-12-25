@@ -17,6 +17,11 @@ type Engine struct {
 	// Hooks for the app; called from background goroutines.
 	OnStatus  func(Health, string)
 	OnReceive func(snap Snapshot, from string, cfg Config)
+	// OnTransfer reports how a file transfer is going.
+	OnTransfer func(TransferEvent)
+
+	// Store keeps received files; without one, files are not synced.
+	Store *fileStore
 
 	mu     sync.Mutex
 	cfg    Config
@@ -46,6 +51,12 @@ func (e *Engine) Apply(cfg Config) {
 			e.OnReceive(s, hostOf(from), cfg)
 		}
 	}
+	node.files = FileOptions{Enabled: cfg.SyncFiles, MaxBytes: int64(cfg.MaxFileMB) << 20, Store: e.Store}
+	node.onTransfer = func(ev TransferEvent) {
+		if e.OnTransfer != nil {
+			e.OnTransfer(ev)
+		}
+	}
 	done := make(chan struct{})
 	e.cfg, e.node, e.cancel, e.done = cfg, node, cancel, done
 
@@ -60,6 +71,9 @@ func (e *Engine) Apply(cfg Config) {
 		}()
 		defer wg.Wait()
 		defer cancel()
+		if e.Store != nil {
+			go e.Store.keepClean(ctx)
+		}
 
 		if cfg.Mode == ModeServer {
 			// The port may be busy for a while (another copy of clipsync
@@ -104,6 +118,9 @@ func (e *Engine) SetPaused(p bool) {
 	e.paused = p
 	if e.node != nil {
 		e.node.paused.Store(p)
+		if p {
+			e.node.supersede(errPaused)
+		}
 	}
 	e.mu.Unlock()
 	if p {
@@ -116,6 +133,15 @@ func (e *Engine) SetPaused(p bool) {
 func (e *Engine) status(h Health, s string) {
 	if e.OnStatus != nil {
 		e.OnStatus(h, s)
+	}
+}
+
+// CancelTransfer stops the file transfer in progress, if any.
+func (e *Engine) CancelTransfer() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.node != nil {
+		e.node.CancelTransfer()
 	}
 }
 

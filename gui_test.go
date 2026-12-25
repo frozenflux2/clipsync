@@ -60,6 +60,9 @@ func TestSettingsFirstRun(t *testing.T) {
 	if g.notifyCheck.Checked {
 		t.Error("notifications should be off by default")
 	}
+	if !g.filesCheck.Checked || g.fileSizeSelect.Selected != "1 GB" || g.fileSizeSelect.Disabled() {
+		t.Errorf("files: on %v, limit %q", g.filesCheck.Checked, g.fileSizeSelect.Selected)
+	}
 	if g.modeRadio.Selected != modeClientLabel {
 		t.Errorf("default mode = %q", g.modeRadio.Selected)
 	}
@@ -83,6 +86,8 @@ func TestSettingsSaveClient(t *testing.T) {
 	g.secretBox.SetText(string(testSecret))
 	g.notifyCheck.SetChecked(true)
 	g.sizeSelect.SetSelected("100 MB")
+	g.fileSizeSelect.SetSelected("5 GB")
+	g.filesCheck.SetChecked(false)
 	g.loginCheck.SetChecked(false)
 	g.save()
 	if g.errLabel.Visible() {
@@ -92,7 +97,7 @@ func TestSettingsSaveClient(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("not saved: %v", err)
 	}
-	want := Config{Mode: ModeClient, Server: "203.0.113.5", Port: 9000, Secret: string(testSecret), MaxMB: 100, Notify: true}
+	want := Config{Mode: ModeClient, Server: "203.0.113.5", Port: 9000, Secret: string(testSecret), MaxMB: 100, Notify: true, SyncFiles: false, MaxFileMB: 5 << 10}
 	if cfg != want {
 		t.Fatalf("saved %+v, want %+v", cfg, want)
 	}

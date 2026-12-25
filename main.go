@@ -32,6 +32,8 @@ Flags for serve and connect:
   -secret-file PATH  where the secret is (default: the file keygen writes;
                      the CLIPSYNC_SECRET environment variable also works)
   -max-mb N          largest clip to sync, in MB (default 50)
+  -files=false       don't sync copied files and folders
+  -max-file-mb N     largest file copy to sync, in MB (default 1024)
   -v                 also log what is skipped and why
 `
 
@@ -120,6 +122,8 @@ func cmdRun(args []string, server bool) error {
 	remote := fs.String("server", "", "HOST or HOST:PORT of the machine running `clipsync serve` (connect)")
 	secretFile := fs.String("secret-file", "", "file holding the shared secret")
 	maxMB := fs.Int("max-mb", 50, "largest clip to sync, in MB")
+	files := fs.Bool("files", true, "also sync copied files and folders")
+	maxFileMB := fs.Int("max-file-mb", 1024, "largest file copy to sync, in MB")
 	verbose := fs.Bool("v", false, "log what is skipped and why")
 	fs.Parse(args)
 
@@ -128,6 +132,9 @@ func cmdRun(args []string, server bool) error {
 	}
 	if *maxMB < 1 || *maxMB > 1024 {
 		return fmt.Errorf("-max-mb must be between 1 and 1024")
+	}
+	if *maxFileMB < 1 || *maxFileMB > 1<<20 {
+		return fmt.Errorf("-max-file-mb must be between 1 and 1048576")
 	}
 	secret, err := loadSecret(*secretFile)
 	if err != nil {
@@ -146,6 +153,14 @@ func cmdRun(args []string, server bool) error {
 		debugf = log.Printf
 	}
 	node := newNode(board, *maxMB<<20, log.Printf, debugf)
+	if *files {
+		store, err := newFileStore()
+		if err != nil {
+			return err
+		}
+		node.files = FileOptions{Enabled: true, MaxBytes: int64(*maxFileMB) << 20, Store: store}
+		go store.keepClean(ctx)
+	}
 	go node.WatchLocal(ctx)
 
 	if server {

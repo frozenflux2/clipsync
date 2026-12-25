@@ -9,18 +9,22 @@ import (
 	"unicode/utf8"
 )
 
-// Snapshot is what clipsync syncs: the plain text and/or the image that one
-// copy put on the clipboard. Either part may be empty.
+// Snapshot is what is on a clipboard: the plain text and/or the image that one
+// copy put there, or the files. Text and image travel to the other computer as
+// they are; files are paths on this computer and are sent by transfer.go.
 type Snapshot struct {
-	Text  []byte // UTF-8
-	Image []byte // PNG
+	Text  []byte   // UTF-8
+	Image []byte   // PNG
+	Files []string // absolute paths; if set, Text and Image are empty
 }
 
-func (s Snapshot) Empty() bool { return len(s.Text) == 0 && len(s.Image) == 0 }
+func (s Snapshot) Empty() bool {
+	return len(s.Text) == 0 && len(s.Image) == 0 && len(s.Files) == 0
+}
 
 func (s Snapshot) Size() int { return len(s.Text) + len(s.Image) }
 
-// Hash identifies the content, so a node can tell content it already has from
+// Hash identifies the text and image, so a node can tell content it already has from
 // new content and never bounce a copy back to where it came from.
 func (s Snapshot) Hash() [32]byte {
 	h := sha256.New()
@@ -38,13 +42,16 @@ func (s Snapshot) Hash() [32]byte {
 
 // String describes the content without revealing it, for logs.
 func (s Snapshot) String() string {
+	text, image := humanSize(int64(len(s.Text))), humanSize(int64(len(s.Image)))
 	switch {
+	case len(s.Files) > 0:
+		return plural(len(s.Files), "copied item", "copied items")
 	case len(s.Text) > 0 && len(s.Image) > 0:
-		return fmt.Sprintf("image (%s) + text (%s)", humanSize(len(s.Image)), humanSize(len(s.Text)))
+		return fmt.Sprintf("image (%s) + text (%s)", image, text)
 	case len(s.Image) > 0:
-		return fmt.Sprintf("image (%s)", humanSize(len(s.Image)))
+		return fmt.Sprintf("image (%s)", image)
 	case len(s.Text) > 0:
-		return fmt.Sprintf("text (%s)", humanSize(len(s.Text)))
+		return fmt.Sprintf("text (%s)", text)
 	}
 	return "nothing"
 }
@@ -69,7 +76,7 @@ func cleanSnapshot(s Snapshot) Snapshot {
 // a fake.
 type Board interface {
 	// Read returns what is on the clipboard now. A non-empty skip says the
-	// content must not be synced, and why (a password, a file list...).
+	// content must not be synced, and why (a password, say).
 	Read(ctx context.Context) (snap Snapshot, skip string, err error)
 	// Write replaces the clipboard with snap, all formats at once.
 	Write(ctx context.Context, snap Snapshot) error
@@ -78,12 +85,20 @@ type Board interface {
 	Changes(ctx context.Context) <-chan struct{}
 }
 
-func humanSize(n int) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+// humanSize words a number of bytes in about three digits: 1.5 KB, 460 MB.
+func humanSize(n int64) string {
+	if n < 1<<10 {
+		return fmt.Sprintf("%d B", n)
 	}
-	return fmt.Sprintf("%d B", n)
+	v, unit := float64(n)/(1<<10), "KB"
+	for _, u := range []string{"MB", "GB", "TB"} {
+		if v < 1000 {
+			break
+		}
+		v, unit = v/1024, u
+	}
+	if v >= 100 {
+		return fmt.Sprintf("%.0f %s", v, unit)
+	}
+	return fmt.Sprintf("%.1f %s", v, unit)
 }

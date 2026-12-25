@@ -25,8 +25,9 @@ fi
 launchctl bootout "gui/$(id -u)/$ID" 2>/dev/null
 rm -f "$L/LaunchAgents/$ID.plist"
 
-# Settings, secret and log; what Fyne (the GUI toolkit) and macOS keep.
+# Settings, secret, log and received files; what Fyne (the GUI toolkit) and macOS keep.
 rm -rf "$L/Application Support/clipsync" \
+	"$L/Caches/clipsync" \
 	"$L/Preferences/fyne/$ID" \
 	"$L/Caches/fyne/$ID" \
 	"$L/Caches/$ID" \

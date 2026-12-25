@@ -163,7 +163,7 @@ func readFrameHeader(r io.Reader, max int) (typ byte, n int, err error) {
 	}
 	size := binary.BigEndian.Uint32(hdr[1:])
 	if uint64(size) > uint64(max) {
-		return 0, 0, fmt.Errorf("peer sent %s, over the %s limit", humanSize(int(size)), humanSize(max))
+		return 0, 0, fmt.Errorf("peer sent %s, over the %s limit", humanSize(int64(size)), humanSize(int64(max)))
 	}
 	return hdr[0], int(size), nil
 }
