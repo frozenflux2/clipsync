@@ -8,15 +8,15 @@ Remote desktop apps like Jump Desktop, AnyDesk, xrdp and VNC usually sync copied
 
 | Machine | Installer |
 |---|---|
-| Mac (Apple silicon or Intel) | `ClipSync-1.2.0.dmg` |
-| Windows 10/11 PC | `ClipSync-Setup-1.2.0.exe` |
-| Ubuntu 22.04 or later, amd64 (desktop, or a VPS with a remote desktop) | `clipsync_1.2.0_amd64.deb` |
+| Mac (Apple silicon or Intel) | `ClipSync-1.2.1.dmg` |
+| Windows 10/11 PC | `ClipSync-Setup-1.2.1.exe` |
+| Ubuntu 22.04 or later, amd64 (desktop, or a VPS with a remote desktop) | `clipsync_1.2.1_amd64.deb` |
 
 Download them from the [latest release](https://github.com/frozenflux2/clipsync/releases/latest), or build them yourself (see [Build](#build)).
 
 - **Mac:** open the DMG and drag **ClipSync** onto **Applications**. ClipSync runs in the menu bar and doesn't appear in the Dock. The apps aren't notarized. If macOS says it can't verify ClipSync, click **Done**, then go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to ClipSync, and confirm. You only do this once. (Since macOS 15, right-click → Open no longer skips this check.)
 - **Windows:** run the setup and click through. It installs for your user only, in `%LocalAppData%\Programs\ClipSync`, with no admin prompt. You can choose whether to start ClipSync at login (on by default) and add a desktop shortcut. ClipSync runs in the system tray, under **^** if Windows hides the icon. The setup isn't code-signed, so if SmartScreen warns, choose **More info → Run anyway**.
-- **Ubuntu:** `sudo apt install ./clipsync_1.2.0_amd64.deb`, then open **ClipSync** from the app menu, or run `clipsync`, inside the desktop session. On a VPS, that means inside the xrdp or VNC session, not over SSH. The icon appears in the top bar or panel. Ubuntu's GNOME shows it through the AppIndicator extension, which is on by default, and Xfce, KDE and MATE show it in their tray.
+- **Ubuntu:** `sudo apt install ./clipsync_1.2.1_amd64.deb`, then open **ClipSync** from the app menu, or run `clipsync`, inside the desktop session. On a VPS, that means inside the xrdp or VNC session, not over SSH. The icon appears in the top bar or panel. Ubuntu's GNOME shows it through the AppIndicator extension, which is on by default, and Xfce, KDE and MATE show it in their tray.
 
 To update, run a newer installer, or on Mac drag the new app over the old one. Your settings are kept.
 
@@ -122,7 +122,7 @@ Settings are saved to `~/Library/Application Support/clipsync/config.json` on Ma
 
 - **Leave your remote desktop app's clipboard sync on or turn it off.** Both work. ClipSync recognizes content that is already on the clipboard and doesn't write it again.
 - **Passwords aren't synced** if the app that copied them marks them sensitive, as 1Password, Bitwarden and macOS Passwords do.
-- **With a remote desktop app that also syncs text:** Finder puts the names of copied files on the clipboard as text, and such an app may send them across. ClipSync recognizes that and doesn't let it replace the files.
+- **With a remote desktop app that also syncs text,** such as Jump Desktop: it can't sync files, but it sends their names or a `file:///C:/…` link across as text, which replaces the files on the clipboard. ClipSync recognizes that and puts the files back within a second. If you paste a name or link instead of the file, paste again, or turn off clipboard syncing in the remote desktop app.
 - **On a Wayland desktop** apps can't choose where their windows go, so file progress is shown in the tray menu only.
 - ClipSync must run in the logged-in desktop session, not over SSH or as a Windows service.
 - Only one copy runs at a time. Opening it again just brings up Settings.

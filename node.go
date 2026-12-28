@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,12 @@ type Node struct {
 	// because writing an image can re-encode it (Windows stores images as
 	// bitmaps), and comparing against both is what stops echoes.
 	known [2][32]byte
+	// clip is the file copy the clipboard should be holding, if any, and the
+	// rest is about putting it back when another app replaces it. See
+	// transfer.go. All of it is guarded by mu.
+	clip     *fileClip
+	putBack  []string    // our own write, to be recognized when it is noticed
+	putBacks []time.Time // recent ones
 
 	pmu   sync.Mutex
 	peers map[*peer]struct{}
@@ -135,8 +142,12 @@ func (n *Node) localChanged(ctx context.Context) {
 		return
 	}
 	if len(snap.Files) > 0 {
+		ours := slices.Equal(snap.Files, n.putBack)
+		n.putBack = nil
 		n.mu.Unlock()
-		n.filesCopied(ctx, snap.Files)
+		if !ours {
+			n.filesCopied(ctx, snap.Files)
+		}
 		return
 	}
 	h := snap.Hash()
@@ -144,7 +155,10 @@ func (n *Node) localChanged(ctx context.Context) {
 		n.mu.Unlock()
 		return // our own write, or a copy we already sent
 	}
-	if n.nameEcho(snap) {
+	if echo, replaced := n.localEcho(snap); echo {
+		if replaced != nil {
+			n.putFilesBack(ctx, replaced)
+		}
 		n.mu.Unlock()
 		n.debugf("not syncing: just the names of the copied files")
 		return
@@ -186,6 +200,11 @@ func (n *Node) received(ctx context.Context, snap Snapshot, from *peer) {
 		n.debugf("ignored the names of the copied files from %s", from.name)
 		return
 	}
+	if len(snap.Image) == 0 && n.alreadyHere(ctx, string(snap.Text)) {
+		n.mu.Unlock()
+		n.debugf("ignored %v from %s: it is what was just copied here", snap, from.name)
+		return
+	}
 	n.supersede(errSuperseded)
 	if err := n.board.Write(ctx, snap); err != nil {
 		n.mu.Unlock()
@@ -207,8 +226,10 @@ func (n *Node) received(ctx context.Context, snap Snapshot, from *peer) {
 	n.broadcast(snap, from)
 }
 
-// releaseFiles notes that received files are no longer on the clipboard.
+// releaseFiles notes that something else than files is on the clipboard now.
+// The caller holds mu.
 func (n *Node) releaseFiles() {
+	n.clip, n.putBack = nil, nil
 	if n.files.Store != nil {
 		n.files.Store.hold("")
 	}

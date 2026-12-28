@@ -187,6 +187,7 @@ func TestIsNameEcho(t *testing.T) {
 		"/Users/me/photo.png\n/x/My Folder/\n": true,
 		"file:///Users/me/My%20Folder":         true,
 		`C:\Users\me\photo.png`:                true,
+		"file:///C:/Users/me/My Folder":        true, // unescaped, as Jump Desktop sends it
 		"photo.png is the one":                 false,
 		"photo.png\nand something else":        false,
 		"hello":                                false,
@@ -196,6 +197,9 @@ func TestIsNameEcho(t *testing.T) {
 		if got := isNameEcho([]byte(text), names); got != want {
 			t.Errorf("isNameEcho(%q) = %v", text, got)
 		}
+	}
+	if !isNameEcho([]byte("file:///C:/x/a_b 100%.txt"), []string{"a:b 100%.txt"}) {
+		t.Error("a name changed for Windows was not recognized")
 	}
 	if isNameEcho([]byte("x"), nil) {
 		t.Error("echo without files")

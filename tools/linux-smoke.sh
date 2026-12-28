@@ -71,6 +71,11 @@ check_pasted() { # NAME DISPLAY FILE-INSIDE CONTENT
 }
 printf 'file://%s\r\n' "$T/src/one.txt" | DISPLAY=:1 xclip -selection clipboard -t text/uri-list
 check_pasted "file   server -> client" :2 "" one
+# A remote desktop app that syncs text puts the file's name or a link there.
+printf 'one.txt' | DISPLAY=:2 xclip -selection clipboard
+check_pasted "file   put back after its name replaced it" :2 "" one
+printf 'file:///C:/Users/me/one.txt' | DISPLAY=:2 xclip -selection clipboard
+check_pasted "file   put back after a link replaced it" :2 "" one
 printf 'file://%s\r\n' "$T/src/My%20Folder" | DISPLAY=:2 xclip -selection clipboard -t text/uri-list
 check_pasted "folder client -> server" :1 /sub/two.txt two
 check "folder, GNOME format" "DISPLAY=:1 xclip -o -selection clipboard -t x-special/gnome-copied-files | head -1 | grep -qx copy"

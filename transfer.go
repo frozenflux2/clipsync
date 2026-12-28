@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -44,6 +45,11 @@ const (
 	resultTimeout    = 5 * time.Minute // for the other side to finish writing
 	nameEchoTime     = 10 * time.Second
 	spareDisk        = 200 << 20 // left free on the disk
+	maxEcho          = 4 << 10   // of text that came with copied files
+
+	// How often copied files are put back after another app replaced them.
+	putBackLimit = 5
+	putBackTime  = 30 * time.Second
 )
 
 type helloMsg struct {
@@ -56,6 +62,9 @@ type beginMsg struct {
 	Items int      `json:"items"`
 	Files int      `json:"files"`
 	Bytes int64    `json:"bytes"`
+	// Echo is text that came with the copied files, if it is not their names.
+	// A remote desktop app may send it across; see isNameEcho.
+	Echo []string `json:"echo,omitempty"`
 }
 
 // FileOptions says whether and how a Node syncs files. The zero value turns
@@ -274,6 +283,87 @@ func (n *Node) nameEcho(snap Snapshot) bool {
 	return (n.cur != nil || time.Now().Before(n.echoUntil)) && isNameEcho(snap.Text, n.echoNames)
 }
 
+// fileClip is a file copy that was put on the clipboard here.
+type fileClip struct {
+	paths    []string
+	names    []string // what a remote desktop app may turn it into, see isNameEcho
+	received bool     // rather than copied on this computer
+}
+
+// localEcho reports whether snap, which has just appeared on the clipboard
+// here, is not a copy the user made but the names of files being synced, sent
+// over by a remote desktop app. If it took the place of those files, replaced
+// is what to put back. The caller holds mu.
+func (n *Node) localEcho(snap Snapshot) (echo bool, replaced *fileClip) {
+	if len(snap.Image) > 0 {
+		return false, nil
+	}
+	paths := arePaths(snap.Text)
+	if paths && n.anyExists(snap.Text) {
+		return false, nil // the user copied the path of a file on this computer
+	}
+	recent := n.nameEcho(snap)
+	if n.clip == nil || !isNameEcho(snap.Text, n.clip.names) {
+		return recent, nil
+	}
+	// Nobody copies the path of a file on another computer by hand, so that is
+	// an echo however late it comes: some apps send it when their window is next
+	// used. A bare name is one only shortly after the files arrived.
+	if paths || (recent && n.clip.received) {
+		return true, n.clip
+	}
+	return recent, nil
+}
+
+// anyExists reports whether text has the path of a file on this computer, other
+// than those we received.
+func (n *Node) anyExists(text []byte) bool {
+	for _, p := range pathLines(text) {
+		if _, err := os.Lstat(p); err == nil && (n.files.Store == nil || !n.files.Store.owns([]string{p})) {
+			return true
+		}
+	}
+	return false
+}
+
+// putFilesBack puts c on the clipboard again after another app replaced it. If
+// an app insists, it gives up rather than fight over the clipboard forever. The
+// caller holds mu.
+func (n *Node) putFilesBack(ctx context.Context, c *fileClip) {
+	now := time.Now()
+	n.putBacks = slices.DeleteFunc(n.putBacks, func(t time.Time) bool { return now.Sub(t) > putBackTime })
+	if len(n.putBacks) >= putBackLimit {
+		n.debugf("not putting the copied files back: another app keeps replacing them")
+		return
+	}
+	if _, err := os.Lstat(c.paths[0]); err != nil {
+		return
+	}
+	n.putBacks = append(n.putBacks, now)
+	if err := n.board.Write(ctx, Snapshot{Files: c.paths}); err != nil {
+		n.logf("could not put the copied files back on the clipboard: %v", err)
+		return
+	}
+	n.putBack = c.paths
+	if back, _, err := n.board.Read(ctx); err == nil && len(back.Files) > 0 {
+		n.putBack = back.Files
+	}
+	n.logf("put the copied files back on the clipboard: another app had replaced them with their names")
+}
+
+// alreadyHere reports whether text from another computer only repeats what is
+// on the clipboard here. A remote desktop app can take a copy across, and
+// ClipSync there send it back, before the copy has been noticed here. Writing
+// it would lose what the text leaves out: the files, an image, formatting. The
+// caller holds mu.
+func (n *Node) alreadyHere(ctx context.Context, text string) bool {
+	here, files := n.board.Glance(ctx)
+	if n.clip != nil && slices.Equal(files, n.clip.paths) || n.files.Store != nil && n.files.Store.owns(files) {
+		return false // files that have been noticed; nameEcho knows about them
+	}
+	return here != "" && sameText(here, text) || isNameEcho([]byte(text), topNames(files))
+}
+
 // ---------------------------------------------------------------- sending
 
 // filesCopied sends files the user copied on this computer. Listing a big
@@ -286,11 +376,12 @@ func (n *Node) filesCopied(ctx context.Context, paths []string) {
 	if n.files.Store.owns(paths) {
 		return // files we received and put there ourselves
 	}
-	names := make([]string, len(paths))
-	for i, p := range paths {
-		names[i] = topName(p)
-	}
+	names := topNames(paths)
 	what := describeFiles(names)
+	var echo []string
+	if text, files := n.board.Glance(ctx); slices.Equal(files, paths) && len(text) <= maxEcho && !isNameEcho([]byte(text), names) {
+		echo = textLines(text)
+	}
 
 	sctx, stop := context.WithCancel(ctx)
 	n.xmu.Lock()
@@ -298,7 +389,7 @@ func (n *Node) filesCopied(ctx context.Context, paths []string) {
 		n.scanStop()
 	}
 	n.scanStop = stop
-	n.noteNamesLocked(names)
+	n.noteNamesLocked(slices.Concat(names, echo))
 	n.xmu.Unlock()
 
 	peers, outdated := n.filePeers(nil)
@@ -331,7 +422,9 @@ func (n *Node) filesCopied(ctx context.Context, paths []string) {
 			return
 		}
 		n.known = [2][32]byte{set.Hash, set.Hash}
-		n.files.Store.hold("")
+		n.releaseFiles()
+		set.Echo = echo
+		n.clip = &fileClip{paths: paths, names: slices.Concat(names, echo)}
 		t := n.newSend(ctx, set, peers)
 		n.mu.Unlock()
 		n.sendFiles(t, set, peers)
@@ -364,7 +457,7 @@ func (n *Node) newSend(ctx context.Context, set *fileSet, peers []*peer) *transf
 	}
 	return n.newTransfer(ctx, rand.Uint64(), TransferEvent{
 		Sending: true, Peer: to, What: describeFiles(set.Names), Total: set.Bytes * int64(len(peers)),
-	}, set.Names)
+	}, slices.Concat(set.Names, set.Echo))
 }
 
 // sendFiles sends set to every peer at once and waits for all of them.
@@ -385,6 +478,11 @@ func (n *Node) sendFiles(t *transfer, set *fileSet, peers []*peer) {
 	}
 	if err != nil {
 		n.logf("files not sent: %s", logReason(err))
+		n.mu.Lock()
+		if n.isKnown(set.Hash) {
+			n.known = [2][32]byte{} // copying the same files again retries
+		}
+		n.mu.Unlock()
 	} else {
 		n.logf("sent %s (%s)", plural(set.Files, "file", "files"), humanSize(set.Bytes))
 	}
@@ -408,7 +506,7 @@ func (n *Node) sendFilesTo(t *transfer, set *fileSet, p *peer) error {
 		}
 	}
 	err := func() error {
-		begin := beginMsg{Names: set.Names, Items: len(set.Names), Files: set.Files, Bytes: set.Bytes}
+		begin := beginMsg{Names: set.Names, Items: len(set.Names), Files: set.Files, Bytes: set.Bytes, Echo: set.Echo}
 		if len(begin.Names) > 500 {
 			begin.Names = begin.Names[:500]
 		}
@@ -601,7 +699,7 @@ func (n *Node) receiveFiles(ctx context.Context, p *peer, id uint64, b beginMsg)
 	if b.Items > len(b.Names) {
 		what = fmt.Sprintf("%d items", b.Items)
 	}
-	t := n.newTransfer(ctx, id, TransferEvent{Peer: from, What: what, Total: b.Bytes}, b.Names)
+	t := n.newTransfer(ctx, id, TransferEvent{Peer: from, What: what, Total: b.Bytes}, slices.Concat(b.Names, b.Echo))
 	r, w := io.Pipe()
 	p.in, p.lastIn = &incoming{t: t, id: id, w: w}, t
 	context.AfterFunc(t.ctx, func() { // unblock both ends if it is cancelled
@@ -674,6 +772,8 @@ func (n *Node) placeFiles(ctx context.Context, t *transfer, dir string, paths []
 	}
 	h := receivedHash(t.id)
 	n.known = [2][32]byte{h, h}
+	n.clip = &fileClip{paths: paths, names: slices.Concat(topNames(paths), t.names), received: true}
+	n.putBack = nil
 	return nil
 }
 

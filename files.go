@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -44,7 +45,8 @@ type fileSet struct {
 	Names   []string // the copied items themselves, in order
 	Files   int      // regular files, at any depth
 	Bytes   int64
-	Skipped int // links, sockets and other things that are not sent
+	Skipped int      // links, sockets and other things that are not sent
+	Echo    []string // text copied along with them, see beginMsg
 
 	// Hash identifies the copy: what was copied, and the size and time of
 	// every file in it, so that copying an edited file again counts as new.
@@ -115,6 +117,14 @@ func scanFiles(ctx context.Context, paths []string, limit int64) (*fileSet, erro
 	}
 	copy(set.Hash[:], hash.Sum(nil))
 	return set, nil
+}
+
+func topNames(paths []string) []string {
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = topName(p)
+	}
+	return names
 }
 
 // topName is what a copied item is called on the other side: its own name, or
@@ -382,25 +392,73 @@ func isNameEcho(text []byte, names []string) bool {
 	known := map[string]bool{}
 	for _, n := range names {
 		known[n] = true
+		known[windowsName(n)] = true // as it may have been saved on Windows
 	}
-	found := false
-	for _, line := range strings.FieldsFunc(string(text), func(r rune) bool { return r == '\n' || r == '\r' }) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "file://") {
-			if u, err := url.PathUnescape(line); err == nil {
-				line = u
-			}
-		}
+	isKnown := func(line string) bool {
 		line = strings.TrimRight(line, `/\`)
-		if !known[line] && !known[line[strings.LastIndexAny(line, `/\`)+1:]] {
+		return known[line] || known[line[strings.LastIndexAny(line, `/\`)+1:]]
+	}
+	lines := textLines(string(text))
+	for _, line := range lines {
+		// Some apps escape the names in links and some don't.
+		if !isKnown(line) && !isKnown(unescapeLink(line)) {
 			return false
 		}
-		found = true
 	}
-	return found
+	return len(lines) > 0
+}
+
+// textLines returns the lines of text that aren't blank. A Mac separates the
+// names of copied files with \r.
+func textLines(text string) []string {
+	var lines []string
+	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func sameText(a, b string) bool {
+	return strings.ReplaceAll(a, "\r\n", "\n") == strings.ReplaceAll(b, "\r\n", "\n")
+}
+
+func unescapeLink(s string) string {
+	if strings.HasPrefix(s, "file://") {
+		if u, err := url.PathUnescape(s); err == nil {
+			return u
+		}
+	}
+	return s
+}
+
+var windowsPath = regexp.MustCompile(`^([A-Za-z]:[/\\]|\\\\)`)
+
+// arePaths reports whether every line of text is a file:// link or a full path,
+// of any system.
+func arePaths(text []byte) bool {
+	lines := textLines(string(text))
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "file://") && !strings.HasPrefix(line, "/") && !windowsPath.MatchString(line) {
+			return false
+		}
+	}
+	return len(lines) > 0
+}
+
+// pathLines returns the lines of text as paths on this computer.
+func pathLines(text []byte) []string {
+	lines := textLines(string(text))
+	for i, line := range lines {
+		if link, ok := strings.CutPrefix(unescapeLink(line), "file://"); ok {
+			if line = link; windowsPath.MatchString(strings.TrimPrefix(link, "/")) {
+				line = strings.TrimPrefix(link, "/")
+			}
+		}
+		lines[i] = line
+	}
+	return lines
 }
 
 // fileStore is the hidden folder received files are kept in until they are

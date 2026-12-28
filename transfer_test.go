@@ -282,6 +282,18 @@ func TestConnectionLostDuringFiles(t *testing.T) {
 	}
 }
 
+func TestCopyingAgainRetries(t *testing.T) {
+	a, b, _ := filePair(t, true, 1<<30, 1<<30)
+	doc := bigFile(t)
+	a.board.userCopies(Snapshot{Files: []string{doc}}, "")
+	waitMoving(t, b)
+	b.node.CancelTransfer()
+	waitFor(t, "cancelled", func() bool { return a.last().State == TransferCancelled })
+	first := a.last().ID
+	a.board.userCopies(Snapshot{Files: []string{doc}}, "")
+	waitFor(t, "a second try", func() bool { ev := a.last(); return ev.ID != first && ev.State == TransferRunning })
+}
+
 func TestFileNamesAsTextAreIgnored(t *testing.T) {
 	// The remote desktop app syncs the text Finder adds to a file copy.
 	a, b, _ := filePair(t, false, 1<<30, 1<<30)

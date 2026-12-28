@@ -58,6 +58,20 @@ func (systemBoard) Read(ctx context.Context) (Snapshot, string, error) {
 	return cleanSnapshot(snap), "", nil
 }
 
+func (systemBoard) Glance(ctx context.Context) (text string, files []string) {
+	formats, _ := clipboard.Formats(ctx)
+	for _, f := range formats {
+		switch f {
+		case clipboard.FmtText:
+			b, _ := readFormat(ctx, f)
+			text = string(b)
+		case clipboard.FmtFiles:
+			files, _ = clipboard.ReadFiles(ctx)
+		}
+	}
+	return text, files
+}
+
 func readFormat(ctx context.Context, f clipboard.Format) ([]byte, error) {
 	b, err := clipboard.Read(ctx, f)
 	if errors.Is(err, clipboard.ErrNoData) {
@@ -87,7 +101,7 @@ func (systemBoard) Write(ctx context.Context, snap Snapshot) error {
 }
 
 func (systemBoard) Changes(ctx context.Context) <-chan struct{} {
-	in := clipboard.Watch(ctx, clipboard.FmtText, clipboard.FmtImage, clipboard.FmtFiles)
+	in := watchBoard(ctx)
 	recopied := watchRecopied(ctx) // nil where Watch is enough
 	out := make(chan struct{}, 1)
 	go func() {

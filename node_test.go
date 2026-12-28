@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,21 +22,41 @@ type fakeBoard struct {
 	writes    int
 	transform func(Snapshot) Snapshot
 	changes   chan struct{}
+	gen       int           // counts every change, like the real ones do
+	fileText  string        // the text a file manager adds to a file copy
+	lag       time.Duration // how long a change goes unnoticed
 }
 
 func newFakeBoard() *fakeBoard { return &fakeBoard{changes: make(chan struct{}, 1)} }
 
 func (b *fakeBoard) notify() {
-	select {
-	case b.changes <- struct{}{}:
-	default:
-	}
+	time.AfterFunc(b.lag, func() {
+		select {
+		case b.changes <- struct{}{}:
+		default:
+		}
+	})
 }
 
 // userCopies is the user pressing Cmd/Ctrl+C.
 func (b *fakeBoard) userCopies(s Snapshot, skip string) {
 	b.mu.Lock()
-	b.cur, b.skip = s, skip
+	b.cur, b.skip, b.fileText = s, skip, ""
+	b.gen++
+	b.mu.Unlock()
+	b.notify()
+}
+
+// userCopiesFiles is the user copying files in Finder, which adds their names
+// as text.
+func (b *fakeBoard) userCopiesFiles(paths ...string) {
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = filepath.Base(p)
+	}
+	b.mu.Lock()
+	b.cur, b.skip, b.fileText = Snapshot{Files: paths}, "", strings.Join(names, "\r")
+	b.gen++
 	b.mu.Unlock()
 	b.notify()
 }
@@ -51,12 +73,22 @@ func (b *fakeBoard) Read(context.Context) (Snapshot, string, error) {
 	return b.cur, b.skip, nil
 }
 
+func (b *fakeBoard) Glance(context.Context) (string, []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.cur.Files) > 0 {
+		return b.fileText, b.cur.Files
+	}
+	return string(b.cur.Text), nil
+}
+
 func (b *fakeBoard) Write(_ context.Context, s Snapshot) error {
 	b.mu.Lock()
 	if b.transform != nil {
 		s = b.transform(s)
 	}
-	b.cur, b.skip = s, ""
+	b.cur, b.skip, b.fileText = s, "", ""
+	b.gen++
 	b.writes++
 	b.mu.Unlock()
 	b.notify() // the real watcher also sees our own writes

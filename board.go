@@ -78,6 +78,10 @@ type Board interface {
 	// Read returns what is on the clipboard now. A non-empty skip says the
 	// content must not be synced, and why (a password, say).
 	Read(ctx context.Context) (snap Snapshot, skip string, err error)
+	// Glance returns the text and the files on the clipboard now, without the
+	// cost of converting an image. Unlike Read it returns the text of a file
+	// copy as well: file managers add the names of the files.
+	Glance(ctx context.Context) (text string, files []string)
 	// Write replaces the clipboard with snap, all formats at once.
 	Write(ctx context.Context, snap Snapshot) error
 	// Changes fires whenever the clipboard may have changed, including after
